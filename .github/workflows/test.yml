@@ -1,13 +1,62 @@
-name: Test Failure
+name: Browser Check
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
 
 jobs:
-  test:
+  browser-check:
     runs-on: ubuntu-latest
     steps:
-      - name: Simuler une erreur
-        run: exit 1
+      - name: Récupérer le code
+        uses: actions/checkout@v6
+
+      - name: Configurer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Installer Playwright et Chromium
+        run: |
+          npm init -y >/dev/null 2>&1
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Vérifier l'affichage dans le navigateur
+        run: |
+          node -e '
+          const { chromium } = require("playwright");
+          (async () => {
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            const errors = [];
+            page.on("pageerror", (err) => errors.push(err.message));
+            page.on("console", (msg) => {
+              if (msg.type() === "error") errors.push(msg.text());
+            });
+
+            const res = await page.goto("https://houssambiki77-lang.github.io/saharastore/", {
+              waitUntil: "networkidle",
+              timeout: 30000
+            });
+
+            if (!res || res.status() >= 400) {
+              throw new Error(`HTTP status ${res ? res.status() : "no response"}`);
+            }
+
+            const bodyText = await page.locator("body").innerText();
+            if (!bodyText || !bodyText.includes("SaharaStore")) {
+              throw new Error("Expected page content not rendered");
+            }
+
+            if (errors.length > 0) {
+              throw new Error("Browser errors: " + errors.join(" | "));
+            }
+
+            await browser.close();
+            console.log("Browser check passed!");
+          })();
+          '
